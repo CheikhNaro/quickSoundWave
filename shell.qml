@@ -1,9 +1,3 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// quickSoundWave — audio-reactive "mountain wave" bar for Quickshell
-// Renders the spectrum produced by cava as a smooth gradient wave, pinned to
-// the bottom of every screen as a click-through layershell surface.
-// Works on any wlroots compositor (Hyprland, Umbriel, niri...).
-// ─────────────────────────────────────────────────────────────────────────────
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Io
@@ -12,69 +6,65 @@ import QtQuick
 Scope {
     id: root
 
-    // ══ CONFIG ══════════════════════════════════════════════════════════════
-    property int bars: 20                  // number of wave control points
-    property int framerate: 30             // cava analysis rate (fps)
-    property int waveHeight: 200           // surface height in pixels
-    property string audioMethod: "pulse"   // "pulse" (PipeWire) or "alsa"
-
-    // Static colors — used as-is when syncColors is false,
-    // and as fallback when the palette file is missing/incomplete.
-    property bool syncColors: false
-    property string paletteFile: ""        // resolved at startup, see below
-    property string colorPrimary: "#758dd7"
-    property string colorSecondary: "#836bc7"
-    property string colorSurface: "#1a1c23"
+    property var cavaData: []
+    property string colorPrimary:    "#758dd7"
+    property string colorSecondary:  "#836bc7"
+    property string colorTertiary:   "#ae70c2"
+    property string colorSurface:    "#1a1c23"
     property string colorSurfaceDim: "#121317"
-    // ═════════════════════════════════════════════════════════════════════════
 
-    property var waveData: []
     signal paintRequested()
 
-    // ─── Optional: live color sync from a palette file ───────────────────────
-    // When syncColors is true, a small JS file holding the current palette is
-    // watched and re-read on every change (see examples/noctalia-colors.js).
-    Process {
-        id: homeReader
-        running: true
-        command: ["sh", "-c", "echo $HOME"]
-        stdout: StdioCollector {
-            onStreamFinished: root.paletteFile = text.trim()
-                + "/.cache/noctalia/quickSoundWave-colors.js"
-        }
-    }
-
+    // ─── Lecture des couleurs Noctalia (synchro live) ─────────────────────────
+    // Le fichier est régénéré par le template Noctalia à chaque changement de
+    // palette ; FileView le surveille et relance la lecture → couleurs toujours
+    // fraîches, sans redémarrer le spectrum.
     FileView {
-        id: palette
-        path: root.syncColors ? root.paletteFile : ""
+        id: couleurs
+        path: Quickshell.env("HOME") + "/.cache/noctalia/quickSoundWave-colors.js"
         watchChanges: true
-        onTextChanged: {
-            root.colorPrimary = readColor("primary") || root.colorPrimary;
-            root.colorSecondary = readColor("secondary") || root.colorSecondary;
-            root.colorSurface = readColor("surface") || root.colorSurface;
-            root.colorSurfaceDim = readColor("surfaceDim") || root.colorSurfaceDim;
-            root.paintRequested();
-        }
+        onFileChanged: reload()
+        onTextChanged: { colorReader.running = false; colorReader.running = true; }
+    }
 
-        function readColor(key) {
-            var m = palette.text.match(new RegExp('(^|\\n)\\s*' + key + ':\\s*"([^"]+)"'));
-            return m ? m[2] : null;
+    Process {
+        id: colorReader
+        running: true
+        command: ["bash", "-c",
+            "awk -F'\"' '/primary:/{p=$2} /secondary:/{s=$2} /tertiary:/{t=$2} " +
+            "/surfaceDim:/{sd=$2} /surface:/ && !/Dim|Bright|Container/{sur=$2} " +
+            "END{print p\"|\"s\"|\"t\"|\"sd\"|\"sur}' " +
+            "$HOME/.cache/noctalia/quickSoundWave-colors.js"
+        ]
+        stdout: SplitParser {
+            onRead: data => {
+                var parts = data.split("|");
+                if (parts.length >= 5) {
+                    root.colorPrimary   = parts[0] || "#758dd7";
+                    root.colorSecondary = parts[1] || "#836bc7";
+                    root.colorTertiary  = parts[2] || "#ae70c2";
+                    root.colorSurfaceDim = parts[3] || "#121317";
+                    root.colorSurface   = parts[4] || "#1a1c23";
+                    root.paintRequested();
+                }
+            }
         }
     }
 
-    // ─── Audio source (cava) ─────────────────────────────────────────────────
+    // ─── Source audio (cava) ──────────────────────────────────────────────────
     Process {
         id: cavaProc
         running: true
+
         command: ["sh", "-c", `
             cava -p /dev/stdin <<EOF
 [general]
-bars = ${root.bars}
-framerate = ${root.framerate}
+bars = 20
+framerate = 50
 autosens = 1
 
 [input]
-method = ${root.audioMethod}
+method = pulse
 
 [output]
 method = raw
@@ -100,21 +90,22 @@ EOF
 
         stdout: SplitParser {
             onRead: data => {
-                let points = data.split(";")
+                let newPoints = data.split(";")
                     .map(p => parseFloat(p.trim()) / 1000)
                     .filter(p => !isNaN(p));
 
-                if (points.length === 0) return;
+                if (newPoints.length === 0) return;
 
-                let old = root.waveData;
-                if (old.length !== points.length) {
-                    root.waveData = points;
+                let old = root.cavaData;
+                if (old.length !== newPoints.length) {
+                    root.cavaData = newPoints;
                 } else {
                     let smoothed = [];
-                    for (let i = 0; i < points.length; i++) {
-                        smoothed.push(old[i] + (points[i] - old[i]) * 0.3);
+                    let factor = 0.3;
+                    for (let i = 0; i < newPoints.length; i++) {
+                        smoothed.push(old[i] + (newPoints[i] - old[i]) * factor);
                     }
-                    root.waveData = smoothed;
+                    root.cavaData = smoothed;
                 }
 
                 root.paintRequested();
@@ -122,25 +113,55 @@ EOF
         }
     }
 
-    // ─── One wave per screen ─────────────────────────────────────────────────
+    Timer {
+        interval: 3000
+        repeat: true
+        running: true
+        onTriggered: {
+            if (!cavaProc.running)
+                cavaProc.running = true;
+        }
+    }
+
     Variants {
         model: Quickshell.screens
 
         PanelWindow {
+            id: panelWindow
             required property var modelData
             screen: modelData
 
-            implicitHeight: root.waveHeight
+            implicitHeight: 200
+            visible: true
             color: "transparent"
             WlrLayershell.layer: WlrLayer.Bottom
             exclusionMode: ExclusionMode.Ignore
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-            anchors {
-                left: true
-                right: true
-                bottom: true
-            }
 
+            // Transparent aux clics : un Region vide => WindowTransparentForInput.
+            // Sans ça, la bande de 200 px en bas bloque les tray-icons de la waybar.
+            mask: Region {}
+
+            // Toujours collé à gauche et à droite
+            anchors.left: true
+            anchors.right: true
+
+            // ═════════════════════════════════════════════════════════════
+            // SECTION 1 — VAGUES ÉPINGLÉES EN HAUT  (actif par défaut)
+            // Pour les mettre en bas :
+            //   commente ces DEUX lignes, puis décommente la SECTION 2.
+            // ═════════════════════════════════════════════════════════════
+            // property bool wavesPinnedBottom: false
+            // anchors.top: true
+
+            // ═════════════════════════════════════════════════════════════
+            // SECTION 2 — VAGUES ÉPINGLÉES EN BAS
+            // (décommente ces deux lignes ET commente la SECTION 1)
+            // ═════════════════════════════════════════════════════════════
+            property bool wavesPinnedBottom: true
+            anchors.bottom: true
+
+            // ─── Canvas du visualiseur ────────────────────────────────────────────────
             Canvas {
                 id: canvas
                 anchors.fill: parent
@@ -153,14 +174,20 @@ EOF
                 }
 
                 onPaint: {
-                    var ctx = getContext("2d");
+                    var ctx = getContext('2d');
                     ctx.clearRect(0, 0, width, height);
-                    drawWave(ctx, root.waveData);
+
+                    drawMountainWave(ctx, root.cavaData, false);
                 }
 
-                function drawWave(ctx, data) {
+                function drawMountainWave(ctx, data, isShadow) {
                     if (!data || data.length < 2) return;
 
+                    // Orientation choisie dans les SECTIONS 1 / 2 plus haut
+                    var pinnedBottom = panelWindow.wavesPinnedBottom;
+                    var edgeY = pinnedBottom ? height : 0;
+
+                    // Dégradé construit à partir des couleurs Noctalia courantes
                     var gradient = ctx.createLinearGradient(0, 0, width, 0);
                     gradient.addColorStop(0.0, root.colorSurfaceDim);
                     gradient.addColorStop(0.3, root.colorPrimary);
@@ -168,25 +195,49 @@ EOF
                     gradient.addColorStop(1.0, root.colorPrimary);
 
                     ctx.beginPath();
-                    ctx.globalAlpha = 1.0;
+
+                    if (isShadow) {
+                        ctx.globalAlpha = 0.2;
+                        ctx.save();
+                        ctx.translate(0, pinnedBottom ? -10 : 10);
+                        ctx.scale(1.02, 1.05);
+                    } else {
+                        ctx.globalAlpha = 0.80;
+                    }
+
                     ctx.fillStyle = gradient;
 
-                    ctx.moveTo(0, height);
-                    ctx.lineTo(0, height - data[0] * height);
+                    // Vague : pend du bord haut, ou monte depuis le bord bas
+                    ctx.moveTo(0, edgeY);
+                    var startY = pinnedBottom ? height - data[0] * height : data[0] * height;
+                    ctx.lineTo(0, startY);
 
-                    var step = width / (data.length - 1);
+                    var barWidth = width / (data.length - 1);
+
                     for (var i = 0; i < data.length - 1; i++) {
-                        var xCurr = i * step;
-                        var yCurr = height - data[i] * height;
-                        var xMid = (xCurr + (i + 1) * step) / 2;
-                        var yMid = (yCurr + (height - data[i + 1] * height)) / 2;
+                        var xCurr = i * barWidth;
+                        var yCurr = pinnedBottom ? height - data[i] * height : data[i] * height;
+
+                        var xNext = (i + 1) * barWidth;
+                        var yNext = pinnedBottom ? height - data[i + 1] * height : data[i + 1] * height;
+
+                        var xMid = (xCurr + xNext) / 2;
+                        var yMid = (yCurr + yNext) / 2;
+
                         ctx.quadraticCurveTo(xCurr, yCurr, xMid, yMid);
                     }
 
-                    ctx.lineTo((data.length - 1) * step, height - data[data.length - 1] * height);
-                    ctx.lineTo(width, height);
+                    var lastX = (data.length - 1) * barWidth;
+                    var lastY = pinnedBottom ? height - data[data.length - 1] * height : data[data.length - 1] * height;
+
+                    ctx.lineTo(lastX, lastY);
+                    ctx.lineTo(width, edgeY);
                     ctx.closePath();
                     ctx.fill();
+
+                    if (isShadow) {
+                        ctx.restore();
+                    }
                 }
             }
         }
