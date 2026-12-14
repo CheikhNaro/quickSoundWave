@@ -178,3 +178,8 @@ restart anywhere. No extra script needed:
 - **Wave above fullscreen apps?** It uses the *Bottom* layer; if your
   compositor has a special background layer mode (niri maps layer surfaces
   normally), tune `WlrLayershell.layer` / `exclusiveZone` in `shell.qml`.
+
+## License
+
+Released under the [MIT License](LICENSE).
+
