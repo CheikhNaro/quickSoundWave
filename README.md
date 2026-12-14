@@ -113,7 +113,15 @@ Apply with `niri msg action reload-config` or log out/in.
 
 ## Configuration
 
-Everything lives at the top of [`shell.qml`](shell.qml):
+Quick settings live in [`config.json`](config.json), hot-reloaded by
+`shell.qml`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `position` | `"bottom"` | Anchor the wave to `"bottom"` or `"top"` |
+| `fps` | `50` | Frame rate (clamped to 1–240) |
+
+The remaining visual parameters live at the top of [`shell.qml`](shell.qml):
 
 | Property | Default | Meaning |
 |---|---|---|
@@ -124,8 +132,9 @@ Everything lives at the top of [`shell.qml`](shell.qml):
 | `colorPrimary` / `colorSecondary` / `colorSurface` / `colorSurfaceDim` | Catppuccin-ish | Gradient stops |
 | `syncColors` | `false` | Watch a palette file and recolor live |
 
-Restart quickshell after editing (`pkill quickshell && qs -c quickSoundWave &`,
-or relaunch your session autostart command).
+`config.json` changes apply immediately. Restart quickshell after editing
+`shell.qml` (`pkill quickshell && qs -c quickSoundWave &`, or relaunch your
+session autostart command).
 
 ### Optional: match the wave to your Noctalia palette
 
