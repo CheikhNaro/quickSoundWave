@@ -6,6 +6,46 @@ import QtQuick
 Scope {
     id: root
 
+    // ─── config.json ─────────────────────────────────────────────────────────
+    readonly property string shellDirPath: Quickshell.shellDir.toString().replace(/^file:\/\//, "")
+    property string position: "bottom"   // "top" | "bottom"
+    property int fps: 50
+    readonly property bool wavesPinnedBottom: position === "bottom"
+
+    function appliquerConfig(raw) {
+        let cfg;
+        try { cfg = JSON.parse(raw); } catch (e) { return; }
+        if (cfg.position === "top" || cfg.position === "bottom")
+            root.position = cfg.position;
+        const f = Number(cfg.fps);
+        if (isFinite(f) && f > 0)
+            root.fps = Math.max(1, Math.min(240, Math.round(f)));
+    }
+
+    FileView {
+        id: configFile
+        path: root.shellDirPath + "/config.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onTextChanged: {
+            const raw = (typeof text === "function") ? text() : text;
+            root.appliquerConfig(raw);
+        }
+    }
+
+    onFpsChanged: {
+        if (typeof cavaProc !== "undefined" && cavaProc.running) {
+            cavaProc.running = false;
+            cavaRestart.restart();
+        }
+    }
+    Timer {
+        id: cavaRestart
+        interval: 50
+        onTriggered: cavaProc.running = true
+    }
+
     property var cavaData: []
     property string colorPrimary:    "#758dd7"
     property string colorSecondary:  "#836bc7"
@@ -60,7 +100,7 @@ Scope {
             cava -p /dev/stdin <<EOF
 [general]
 bars = 20
-framerate = 50
+framerate = ${root.fps}
 autosens = 1
 
 [input]
@@ -142,24 +182,12 @@ EOF
             // Sans ça, la bande de 200 px en bas bloque les tray-icons de la waybar.
             mask: Region {}
 
-            // Toujours collé à gauche et à droite
+            // Toujours collé à gauche et à droite, en haut ou en bas selon
+            // config.json (position: "top" | "bottom").
             anchors.left: true
             anchors.right: true
-
-            // ═════════════════════════════════════════════════════════════
-            // SECTION 1 — VAGUES ÉPINGLÉES EN HAUT  (actif par défaut)
-            // Pour les mettre en bas :
-            //   commente ces DEUX lignes, puis décommente la SECTION 2.
-            // ═════════════════════════════════════════════════════════════
-            // property bool wavesPinnedBottom: false
-            // anchors.top: true
-
-            // ═════════════════════════════════════════════════════════════
-            // SECTION 2 — VAGUES ÉPINGLÉES EN BAS
-            // (décommente ces deux lignes ET commente la SECTION 1)
-            // ═════════════════════════════════════════════════════════════
-            property bool wavesPinnedBottom: true
-            anchors.bottom: true
+            anchors.top: !root.wavesPinnedBottom
+            anchors.bottom: root.wavesPinnedBottom
 
             // ─── Canvas du visualiseur ────────────────────────────────────────────────
             Canvas {
@@ -183,8 +211,8 @@ EOF
                 function drawMountainWave(ctx, data, isShadow) {
                     if (!data || data.length < 2) return;
 
-                    // Orientation choisie dans les SECTIONS 1 / 2 plus haut
-                    var pinnedBottom = panelWindow.wavesPinnedBottom;
+                    // Orientation lue dans config.json (position)
+                    var pinnedBottom = root.wavesPinnedBottom;
                     var edgeY = pinnedBottom ? height : 0;
 
                     // Dégradé construit à partir des couleurs Noctalia courantes
