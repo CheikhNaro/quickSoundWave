@@ -14,6 +14,11 @@ xdg.c:
 
 install: quickSoundWave
 	install -Dm755 quickSoundWave $(HOME)/.local/bin/quickSoundWave
+	@mkdir -p $(HOME)/.config/quickSoundWave
+	@test -f $(HOME)/.config/quickSoundWave/config.json || cp config.json $(HOME)/.config/quickSoundWave/
 
 clean:
 	rm -f quickSoundWave layer.c xdg.c *-client-protocol.h
+
+clean_bin:
+	rm -f quickSoundWave

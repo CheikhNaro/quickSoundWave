@@ -64,8 +64,11 @@ your package manager.
 git clone https://github.com/CheikhNaro/quickSoundWave.git ~/.config/quickSoundWave
 cd ~/.config/quickSoundWave
 make
-make install   # installs ~/.local/bin/quickSoundWave
+make install   # installs ~/.local/bin/quickSoundWave and a default config
 ```
+
+Or run `./install.sh` to build, install, stop any running instance and
+relaunch quickSoundWave in the background.
 
 Test it by hand first:
 
@@ -80,8 +83,7 @@ quickSoundWave ~/.config/quickSoundWave/config.json
 ```
 
 The optional first argument is the path to `config.json`. Without it,
-quickSoundWave falls back to the legacy default path
-`~/.config/quickshell/quickSoundWave/config.json`.
+quickSoundWave falls back to `~/.config/quickSoundWave/config.json`.
 
 You should see the wave react to any audio playing in your session. Quit it
 with `Ctrl+C` before adding the autostart entry below.
@@ -97,10 +99,10 @@ explicitly; adjust it if you use the default path.
 
 ### MangoWM
 
-`~/.config/mango/modules/autostart.conf`:
+`~/.config/mango/modules/autostart.toml`:
 
-```ini
-exec_once=~/.local/bin/quickSoundWave ~/.config/quickSoundWave/config.json
+```toml
+exec_once = ['~/.local/bin/quickSoundWave ~/.config/quickSoundWave/config.json']
 ```
 
 ### Hyprland

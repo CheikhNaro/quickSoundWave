@@ -60,25 +60,34 @@ static float wave_at(float u) {
     return s * s * a + 2 * s * t * bars[i] + t * t * b;
 }
 
-static uint32_t mix(uint32_t a, uint32_t b, float t) {
-    uint32_t r = 0;
-    for (int s = 0; s <= 16; s += 8) {
-        int x = (a >> s) & 255, y = (b >> s) & 255;
-        r |= (uint32_t)(x + (y - x) * t + 0.5f) << s;
+#define SUB 4   /* échantillons horizontaux par pixel (lissage des pentes) */
+
+/* Tramage ordonné 8x8 : casse les bandes verticales du dégradé 8 bits. */
+static const uint8_t bayer[8][8] = {
+    {  0, 32,  8, 40,  2, 34, 10, 42 }, { 48, 16, 56, 24, 50, 18, 58, 26 },
+    { 12, 44,  4, 36, 14, 46,  6, 38 }, { 60, 28, 52, 20, 62, 30, 54, 22 },
+    {  3, 35, 11, 43,  1, 33,  9, 41 }, { 51, 19, 59, 27, 49, 17, 57, 25 },
+    { 15, 47,  7, 39, 13, 45,  5, 37 }, { 63, 31, 55, 23, 61, 29, 53, 21 },
+};
+
+struct col { float r, g, b, h[SUB], lo, hi; uint32_t full[8]; };
+
+static void mix(struct col *c, uint32_t a, uint32_t b, float t) {
+    float *dst[3] = { &c->b, &c->g, &c->r };
+    for (int i = 0; i < 3; i++) {
+        int x = (a >> 8 * i) & 255, y = (b >> 8 * i) & 255;
+        *dst[i] = x + (y - x) * t;
     }
-    return r;
 }
 
-/* couleur ARGB prémultipliée */
-static uint32_t premul(uint32_t rgb, float a) {
-    uint32_t r = (uint32_t)(a * 255 + 0.5f) << 24;
-    for (int s = 0; s <= 16; s += 8)
-        r |= (uint32_t)(((rgb >> s) & 255) * a + 0.5f) << s;
-    return r;
+/* couleur ARGB prémultipliée, arrondie selon le seuil de tramage d */
+static uint32_t premul(const struct col *c, float a, float d) {
+    return (uint32_t)(a * 255 + d) << 24 | (uint32_t)(c->r * a + d) << 16 |
+           (uint32_t)(c->g * a + d) << 8 | (uint32_t)(c->b * a + d);
 }
 
 static void render(struct buf *b) {
-    static float *h; static uint32_t *rgb, *full; static int cap;
+    static struct col *col; static int cap;
     int silent = 1;
     for (int i = 0; i < BARS; i++)
         if (bars[i] > SILENCE_THRESHOLD) { silent = 0; break; }
@@ -88,25 +97,40 @@ static void render(struct buf *b) {
     }
     if (b->w > cap) {
         cap = b->w;
-        h = realloc(h, cap * sizeof *h);
-        rgb = realloc(rgb, cap * sizeof *rgb);
-        full = realloc(full, cap * sizeof *full);
-        if (!h || !rgb || !full) exit(1);
+        col = realloc(col, cap * sizeof *col);
+        if (!col) exit(1);
     }
     for (int x = 0; x < b->w; x++) {
+        struct col *c = &col[x];
         float p = (x + 0.5f) / b->w;
-        rgb[x] = p < 0.3f ? mix(c_dim, c_pri, p / 0.3f)
-               : p < 0.6f ? mix(c_pri, c_sec, (p - 0.3f) / 0.3f)
-                          : mix(c_sec, c_pri, (p - 0.6f) / 0.4f);
-        full[x] = premul(rgb[x], ALPHA);
-        h[x] = wave_at(p * (BARS - 1)) * b->h;
+        if (p < 0.3f) mix(c, c_dim, c_pri, p / 0.3f);
+        else if (p < 0.6f) mix(c, c_pri, c_sec, (p - 0.3f) / 0.3f);
+        else mix(c, c_sec, c_pri, (p - 0.6f) / 0.4f);
+        for (int y = 0; y < 8; y++)              /* plein : précalculé */
+            c->full[y] = premul(c, ALPHA, (bayer[y][x & 7] + 0.5f) / 64);
+        for (int k = 0; k < SUB; k++) {
+            float u = (x + (k + 0.5f) / SUB) / b->w * (BARS - 1);
+            float h = wave_at(u) * b->h;
+            c->h[k] = h;
+            if (!k || h < c->lo) c->lo = h;
+            if (!k || h > c->hi) c->hi = h;
+        }
     }
     for (int y = 0; y < b->h; y++) {
         uint32_t *row = b->px + (size_t)y * b->w;
         int d = bottom ? b->h - 1 - y : y;          /* distance au bord */
         for (int x = 0; x < b->w; x++) {
-            float c = h[x] - d;                      /* couverture du pixel */
-            row[x] = c >= 1 ? full[x] : c <= 0 ? 0 : premul(rgb[x], ALPHA * c);
+            const struct col *c = &col[x];
+            if (c->lo >= d + 1) { row[x] = c->full[y & 7]; continue; }
+            float cov = 0;
+            if (c->hi > d) {                   /* pixel du contour */
+                for (int k = 0; k < SUB; k++) {
+                    float v = c->h[k] - d;
+                    cov += v >= 1 ? 1 : v > 0 ? v : 0;
+                }
+                cov /= SUB;
+            }
+            row[x] = cov > 0 ? premul(c, ALPHA * cov, (bayer[y & 7][x & 7] + 0.5f) / 64) : 0;
         }
     }
 }
@@ -395,7 +419,7 @@ int main(int argc, char **argv) {
     const char *home = getenv("HOME");
     if (!home) return 1;
     if (argc > 1) snprintf(cfg_path, sizeof cfg_path, "%s", argv[1]);
-    else snprintf(cfg_path, sizeof cfg_path, "%s/.config/quickshell/quickSoundWave/config.json", home);
+    else snprintf(cfg_path, sizeof cfg_path, "%s/.config/quickSoundWave/config.json", home);
     snprintf(col_path, sizeof col_path, "%s/.cache/matugen/quickSoundWave-colors.js", home);
     load_config();
     load_colors();
